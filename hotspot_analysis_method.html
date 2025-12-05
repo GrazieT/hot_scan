@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>hot_scan Hotspot检测方法分析</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            line-height: 1.6;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        h1 {
+            color: #2c3e50;
+            border-bottom: 3px solid #3498db;
+            padding-bottom: 10px;
+        }
+        h2 {
+            color: #34495e;
+            margin-top: 30px;
+            border-left: 4px solid #3498db;
+            padding-left: 10px;
+        }
+        h3 {
+            color: #7f8c8d;
+            margin-top: 20px;
+        }
+        .section {
+            background: white;
+            padding: 20px;
+            margin: 20px 0;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .formula {
+            background: #ecf0f1;
+            padding: 15px;
+            margin: 15px 0;
+            border-left: 4px solid #e74c3c;
+            font-family: 'Courier New', monospace;
+            overflow-x: auto;
+        }
+        .code {
+            background: #2c3e50;
+            color: #ecf0f1;
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 4px;
+            overflow-x: auto;
+            font-family: 'Courier New', monospace;
+            font-size: 0.9em;
+        }
+        .parameter {
+            background: #e8f4f8;
+            border: 1px solid #3498db;
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+        }
+        .parameter strong {
+            color: #2980b9;
+        }
+        .workflow {
+            background: linear-gradient(to right, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 15px;
+            margin: 15px 0;
+            border-radius: 8px;
+        }
+        .workflow-step {
+            background: rgba(255,255,255,0.1);
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+            border-left: 3px solid #fff;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 15px 0;
+        }
+        th, td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #ddd;
+        }
+        th {
+            background-color: #3498db;
+            color: white;
+        }
+        tr:hover {
+            background-color: #f5f5f5;
+        }
+        .highlight {
+            background-color: #fff3cd;
+            padding: 2px 5px;
+            border-radius: 3px;
+        }
+        .important {
+            background-color: #f8d7da;
+            border: 1px solid #f5c6cb;
+            padding: 15px;
+            margin: 15px 0;
+            border-radius: 4px;
+            color: #721c24;
+        }
+        ul {
+            line-height: 2;
+        }
+        .math {
+            font-style: italic;
+            color: #c0392b;
+        }
+    </style>
+</head>
+<body>
+    <h1>🧬 hot_scan Hotspot检测方法详细分析</h1>
+
+    <div class="section">
+        <h2>📋 软件概述</h2>
+        <p><strong>hot_scan</strong> 是一个用于检测基因组区域中异常丰富的易位断点（translocation breakpoints）的自由软件。更广泛地说，hot_scan可用于检测二元序列中某个字符异常丰富的区域。</p>
+        <p>该软件使用<strong>扫描统计学（Scan Statistics）</strong>来确定这些区域的统计显著性。</p>
+        <p><em>参考文献：Glaz, J., Naus, J., and Wallenstein, S. (2001). Scan Statistics. Springer, NY.</em></p>
+    </div>
+
+    <div class="section">
+        <h2>🔑 Hotspot的定义</h2>
+        <p>在hot_scan中，<strong>hotspot</strong>被定义为：</p>
+        <div class="important">
+            在给定长度的滑动窗口内，观察到的事件（如断点）数量显著高于期望值的基因组区域，其统计显著性由p值量化。
+        </div>
+        <p>具体来说，一个区域被认为是hotspot需要满足：</p>
+        <ul>
+            <li><strong>p值 ≤ 阈值</strong>（默认0.05）</li>
+            <li>窗口内事件数量<span class="math">k</span>足够大</li>
+            <li>可选：通过多重检验校正（Benjamini & Yekutieli方法）</li>
+        </ul>
+    </div>
+
+    <div class="section">
+        <h2>📊 核心参数定义</h2>
+        <table>
+            <tr>
+                <th>参数名称</th>
+                <th>符号</th>
+                <th>说明</th>
+                <th>代码中变量名</th>
+            </tr>
+            <tr>
+                <td>序列长度</td>
+                <td><span class="math">N</span></td>
+                <td>染色体大小（碱基对数）或整个基因组大小</td>
+                <td>ss_N</td>
+            </tr>
+            <tr>
+                <td>事件总数</td>
+                <td><span class="math">a</span></td>
+                <td>染色体上或整个基因组中的事件（断点）总数</td>
+                <td>ss_a</td>
+            </tr>
+            <tr>
+                <td>窗口大小</td>
+                <td><span class="math">m</span></td>
+                <td>扫描窗口的宽度（用户指定）</td>
+                <td>ss_m</td>
+            </tr>
+            <tr>
+                <td>窗口内事件数</td>
+                <td><span class="math">k</span></td>
+                <td>特定窗口内观察到的事件数量</td>
+                <td>ss_k</td>
+            </tr>
+            <tr>
+                <td>局部密度</td>
+                <td><span class="math">G</span></td>
+                <td>G = m/N（窗口相对于序列的比例）</td>
+                <td>ss_G</td>
+            </tr>
+        </table>
+    </div>
+
+    <div class="section">
+        <h2>🔬 核心算法：p值计算</h2>
+
+        <h3>p值公式（ss_pvalue函数）</h3>
+        <div class="formula">
+p(N, k, G, a, m) = (k × N/m - a) × Bin(k; a, G) + 2 × Bin(k; a, G) × ₂F₁(1, k-a, 1+k, G/(G-1))
+        </div>
+
+        <h3>公式组成部分：</h3>
+        <div class="parameter">
+            <strong>1. 二项分布密度函数</strong> Bin(k; a, G)<br>
+            计算在给定参数下观察到k个事件的概率
+            <div class="code">density_bin = gsl_ran_binomial_pdf($ss_k, $ss_G, $ss_a);</div>
+        </div>
+
+        <div class="parameter">
+            <strong>2. 超几何函数</strong> ₂F₁(1, k-a, 1+k, G/(G-1))<br>
+            高斯超几何函数，用于精确的概率计算
+            <div class="code">gsl_sf_hyperg_2F1(1, $ss_k-$ss_a, 1+$ss_k, $ss_G/($ss_G-1))</div>
+        </div>
+
+        <h3>完整计算代码：</h3>
+        <div class="code">
+sub ss_pvalue {
+    my ($ss_N, $ss_k, $ss_G, $ss_a, $ss_m, $chr) = @_;
+
+    my $density_bin = gsl_ran_binomial_pdf($ss_k, $ss_G, $ss_a);
+
+    return ($ss_k * $ss_N / $ss_m - $ss_a) * $density_bin +
+           2 * $density_bin * gsl_sf_hyperg_2F1(1, $ss_k - $ss_a, 1 + $ss_k, $ss_G / ($ss_G - 1));
+}
+        </div>
+    </div>
+
+    <div class="section">
+        <h2>⚙️ 检测流程</h2>
+
+        <div class="workflow">
+            <h3 style="margin-top: 0;">完整工作流程</h3>
+
+            <div class="workflow-step">
+                <strong>步骤1：加载数据</strong><br>
+                • 加载染色体大小信息（load_chr_size）<br>
+                • 加载事件/断点位置信息（load_sample）
+            </div>
+
+            <div class="workflow-step">
+                <strong>步骤2：识别Islands</strong><br>
+                • 将染色体上的事件按位置排序<br>
+                • 如果两个连续事件之间的距离 > m，则划分为不同的island<br>
+                • 每个island是一个需要详细扫描的候选区域
+                <div class="code">
+if (start - last_start + 1 > $ss_m) {
+    $island_id++;  // 创建新island
+}
+                </div>
+            </div>
+
+            <div class="workflow-step">
+                <strong>步骤3：构建哈希表</strong><br>
+                • 为每个可能的k值（1到m）预计算p值<br>
+                • 存储在哈希表中以加速后续查询
+                <div class="code">
+foreach my $ss_k (1..$ss_m) {
+    $rH_hash_table->{$ss_k} = &ss_pvalue($ss_N, $ss_k, $ss_G, $ss_a, $ss_m);
+}
+                </div>
+            </div>
+
+            <div class="workflow-step">
+                <strong>步骤4：滑动窗口扫描</strong><br>
+                • 在每个island内使用大小为m的滑动窗口<br>
+                • 窗口以步长1移动（重叠扫描）<br>
+                • 对每个窗口位置：
+                <ul style="margin: 5px 0;">
+                    <li>统计窗口内的事件数量k</li>
+                    <li>查表或计算p值</li>
+                    <li>记录窗口位置、k值和p值</li>
+                </ul>
+            </div>
+
+            <div class="workflow-step">
+                <strong>步骤5：多重检验校正（可选）</strong><br>
+                • 使用Benjamini & Yekutieli (2001)方法调整p值<br>
+                • R脚本实现：p.adjust(p.unadjusted, "BY")<br>
+                • 控制假发现率（FDR）
+            </div>
+
+            <div class="workflow-step">
+                <strong>步骤6：聚类和报告Hotspots</strong><br>
+                • 将重叠的显著窗口聚类成clusters<br>
+                • 如果窗口重叠（start ≥ last_start && start < last_end），归入同一cluster<br>
+                • 对每个cluster重新计算精确的p值<br>
+                • 过滤：仅报告p值 ≤ cutoff的hotspots
+            </div>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2>🎯 Hotspot判定标准</h2>
+
+        <h3>基本判定条件：</h3>
+        <div class="parameter">
+            <strong>1. p值阈值</strong><br>
+            <span class="highlight">p值 ≤ 0.05</span>（默认，可通过-s参数调整）
+            <div class="code">
+next if ($pvalue < 0 || $pvalue > $cutoff);
+            </div>
+        </div>
+
+        <div class="parameter">
+            <strong>2. 窗口调整规则</strong><br>
+            如果island的跨度 < m：
+            <ul>
+                <li>计算island的中点</li>
+                <li>以中点为中心，扩展到大小为m的窗口</li>
+                <li>标记为"U"（Under-sized）</li>
+            </ul>
+            否则标记为"O"（Over-sized，正常扫描）
+            <div class="code">
+if (end_i - start_i < $ss_m) {
+    $middle_point = int(($start_i + $end_i) / 2);
+    ($start_i, $end_i) = ($middle_point - $extend, $middle_point + $extend);
+    $status = 'U';
+} else {
+    $status = 'O';
+}
+            </div>
+        </div>
+
+        <div class="parameter">
+            <strong>3. 重叠聚类逻辑</strong><br>
+            相邻的显著窗口如果重叠，则合并为同一个hotspot cluster
+            <div class="code">
+if ($start >= $last_start && $start < $last_end) {
+    // 扩展当前cluster
+    $rHoHoA->{$island_id}{$cluster_id}[1] = $end;
+} else {
+    // 创建新cluster
+    $cluster_id++;
+}
+            </div>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2>📈 统计学原理</h2>
+
+        <h3>扫描统计学基础</h3>
+        <p>扫描统计学研究在序列中移动固定大小窗口时，观察到的极端值的概率分布。</p>
+
+        <h3>零假设（H₀）</h3>
+        <div class="parameter">
+            事件在序列中<strong>随机均匀分布</strong>，任何区域的事件密度都符合泊松过程或二项分布的期望。
+        </div>
+
+        <h3>备择假设（H₁）</h3>
+        <div class="parameter">
+            存在某些区域的事件密度<strong>显著高于期望值</strong>，即存在hotspot。
+        </div>
+
+        <h3>p值的含义</h3>
+        <p>p值表示：在零假设为真的情况下，观察到至少k个事件在大小为m的窗口中的概率。</p>
+        <ul>
+            <li><strong>小p值</strong>（< 0.05）：观察到的聚集不太可能由随机偶然产生，拒绝零假设</li>
+            <li><strong>大p值</strong>（≥ 0.05）：观察到的模式可能由随机性解释，不拒绝零假设</li>
+        </ul>
+    </div>
+
+    <div class="section">
+        <h2>🔧 命令行参数</h2>
+        <table>
+            <tr>
+                <th>参数</th>
+                <th>说明</th>
+                <th>必需/可选</th>
+                <th>默认值</th>
+            </tr>
+            <tr>
+                <td>-m</td>
+                <td>扫描窗口宽度m</td>
+                <td>必需</td>
+                <td>-</td>
+            </tr>
+            <tr>
+                <td>-c</td>
+                <td>染色体大小文件</td>
+                <td>必需</td>
+                <td>-</td>
+            </tr>
+            <tr>
+                <td>-e</td>
+                <td>事件文件（断点位置）</td>
+                <td>必需</td>
+                <td>-</td>
+            </tr>
+            <tr>
+                <td>-o</td>
+                <td>输出目录</td>
+                <td>必需</td>
+                <td>-</td>
+            </tr>
+            <tr>
+                <td>-p</td>
+                <td>最大并行进程数</td>
+                <td>可选</td>
+                <td>8</td>
+            </tr>
+            <tr>
+                <td>-s</td>
+                <td>显著性水平（p值阈值）</td>
+                <td>可选</td>
+                <td>0.05</td>
+            </tr>
+            <tr>
+                <td>-a</td>
+                <td>是否使用BY多重检验校正（yes/no）</td>
+                <td>可选</td>
+                <td>no</td>
+            </tr>
+        </table>
+    </div>
+
+    <div class="section">
+        <h2>📤 输出文件</h2>
+
+        <h3>主要输出文件：</h3>
+        <div class="parameter">
+            <strong>1. *.track.bed</strong><br>
+            BED格式的hotspot track文件，可在基因组浏览器中可视化<br>
+            包含字段：染色体、起始位置、结束位置、ID、事件数k、方向、RGB颜色、p值
+            <div class="code">
+chr1  1000000  1050000  I1_C1  15  +  1000000  1050000  255,127,36  0.0023
+            </div>
+        </div>
+
+        <div class="parameter">
+            <strong>2. *.log</strong><br>
+            详细的扫描日志，记录每个island的信息和扫描过程
+        </div>
+
+        <div class="parameter">
+            <strong>3. *.txt</strong><br>
+            扫描结果表格，包含每个窗口的位置、事件数和p值
+        </div>
+    </div>
+
+    <div class="section">
+        <h2>💡 关键创新点</h2>
+        <ul>
+            <li><strong>两阶段策略</strong>：先识别候选island，再详细扫描，提高效率</li>
+            <li><strong>哈希表优化</strong>：预计算p值，避免重复计算</li>
+            <li><strong>并行处理</strong>：每个染色体独立并行扫描</li>
+            <li><strong>精确的统计模型</strong>：结合二项分布和超几何函数，考虑有限样本效应</li>
+            <li><strong>灵活的校正方法</strong>：支持BY方法控制假发现率</li>
+            <li><strong>窗口自适应</strong>：对于小island自动调整窗口大小</li>
+        </ul>
+    </div>
+
+    <div class="section">
+        <h2>📚 总结</h2>
+        <p><strong>hot_scan的hotspot定义核心：</strong></p>
+        <div class="important">
+            Hotspot是基因组中在固定大小窗口内，事件聚集程度通过扫描统计学方法计算的p值显著低于阈值（默认0.05）的区域。这种聚集不太可能由随机偶然产生，具有统计学和生物学意义。
+        </div>
+
+        <p><strong>方法学优势：</strong></p>
+        <ul>
+            <li>严格的统计学基础（扫描统计学理论）</li>
+            <li>考虑了多重比较问题（可选BY校正）</li>
+            <li>计算效率高（哈希表+并行处理）</li>
+            <li>适用于任何二元序列的模式检测</li>
+        </ul>
+    </div>
+
+    <div class="section" style="background: #e8f4f8; border-left: 4px solid #3498db;">
+        <p><em>本分析基于hot_scan源代码（hot_scan.pl和BY.R）</em></p>
+        <p><em>生成时间：2025-12-05</em></p>
+    </div>
+</body>
+</html>
